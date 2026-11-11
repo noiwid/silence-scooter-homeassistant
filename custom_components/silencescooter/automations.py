@@ -475,6 +475,7 @@ async def async_setup_automations(
             "battery_tracking_fired": False,
             "last_telemetry_utc": None,
             "pause_is_connectivity_loss": False,
+            "start_record_dt": None,
         },
     )
     _tracking_state = hass.data[DOMAIN][_tracking_key(imei)]
@@ -1269,6 +1270,10 @@ async def async_setup_automations(
         record_start = get_record_time(timedelta(minutes=get_config_value(
             hass, CONF_CONNECTIVITY_LOSS_TOLERANCE, DEFAULT_CONNECTIVITY_LOSS_TOLERANCE, imei)))
         _tracking_state["start_uses_record_time"] = record_start is not None
+        # Heure de mesure du relevé de départ, même trop vieille pour dater le
+        # départ : elle sert à mesurer le temps roulé entre deux relevés
+        # (voir la réparation de odo_debut dans _do_track_odo).
+        _tracking_state["start_record_dt"] = get_record_time(timedelta(days=3650))
         now_str = (record_start or dt_util.now()).isoformat()
         await hass.services.async_call(
             "datetime",
@@ -1392,6 +1397,13 @@ async def async_setup_automations(
         start_st = hass.states.get(INPUT_DT_START_TIME)
         start_dt = get_valid_datetime(start_st.state) if start_st and is_date_valid(start_st.state) else None
         elapsed_s = (dt_util.now() - start_dt).total_seconds() if start_dt else None
+        # Quand le serveur publie l'heure de mesure, le temps roulé est l'écart
+        # entre les deux MESURES : le module livre parfois d'un coup des
+        # relevés en attente, des km réels arrivent alors en quelques secondes.
+        start_record = _tracking_state.get("start_record_dt")
+        record = get_record_time(timedelta(days=3650))
+        if elapsed_s is not None and start_record and record and record >= start_record:
+            elapsed_s = (record - start_record).total_seconds()
         if not odo_start_is_stale(current_debut, new_odo, elapsed_s):
             return
         _LOGGER.info(

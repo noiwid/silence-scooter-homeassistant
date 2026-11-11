@@ -1,0 +1,2 @@
+# Home Assistant épingle une version sans paquet précompilé pour Windows
+lru-dict>=1.4.1

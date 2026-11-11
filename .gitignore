@@ -40,3 +40,4 @@ docs/_build/
 silence.yaml.bkp
 silence_addon.yaml
 silencescooter/automations.py.backup
+.venv-ha/
