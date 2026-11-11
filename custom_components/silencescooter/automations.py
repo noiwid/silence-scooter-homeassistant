@@ -1272,8 +1272,10 @@ async def async_setup_automations(
         _tracking_state["start_uses_record_time"] = record_start is not None
         # Heure de mesure du relevé de départ, même trop vieille pour dater le
         # départ : elle sert à mesurer le temps roulé entre deux relevés
-        # (voir la réparation de odo_debut dans _do_track_odo).
-        _tracking_state["start_record_dt"] = get_record_time(timedelta(days=3650))
+        # (voir la réparation de odo_debut dans _do_track_odo). Au-delà d'une
+        # heure ce n'est plus un retard de livraison mais l'arriéré d'un
+        # ancien roulage, rejoué à la reconnexion : ses km ne sont pas du trajet.
+        _tracking_state["start_record_dt"] = get_record_time(timedelta(hours=1))
         now_str = (record_start or dt_util.now()).isoformat()
         await hass.services.async_call(
             "datetime",

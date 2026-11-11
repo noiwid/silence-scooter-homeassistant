@@ -1,0 +1,25 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq bc
+          pip install jinja2 -r tests/ha/requirements.txt
+      - name: Basic tests (templates, pure functions, history.sh)
+        run: python -m unittest discover tests
+      - name: Tests in a real Home Assistant
+        run: python -m pytest -c tests/ha/pytest.ini tests/ha

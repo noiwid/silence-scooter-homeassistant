@@ -168,3 +168,91 @@ async def test_fresh_status_0_during_signal_loss_closes_the_trip(bench, event_lo
     assert not bench.trip_active()
     assert "Auto stop trip (status 0 after signal loss)" in event_log()
     assert float(bench.trips[0]["distance"]) == 4
+
+
+async def old_backlog(bench, end_status):
+    """À la reconnexion, le module livre d'un coup les relevés d'un roulage de
+    l'après-midi (mesurés il y a ~6 h) : 25 km que personne n'a suivis."""
+    for i, odo in enumerate((18007, 18011, 18015, 18019, 18023, 18027, 18031)):
+        await bench.frame(age=6 * 3600 - 300 * i, status=4, odo=odo, battery_soc=60 - i, speed=40)
+        await bench.advance(2)
+    await bench.frame(age=5 * 3600, status=end_status, odo=18031, battery_soc=53, speed=0)
+
+
+@pytest.mark.parametrize("rides_on", [False, True])
+async def test_hours_old_backlog_goes_to_untracked_km(bench, allowed_errors, rides_on):
+    allowed_errors.append("TRIP REJECTED")
+    allowed_errors.append("Trip data:")
+    allowed_errors.append("  - ")
+    await parked_at_18006(bench)
+
+    if rides_on:
+        # le scooter roule déjà quand l'arriéré arrive : pas d'arrêt entre les deux
+        await old_backlog(bench, end_status=4)
+    else:
+        await old_backlog(bench, end_status=0)
+        await bench.ride(150, status=0, odo=18031, battery_soc=53, speed=0)
+        assert not bench.trip_active()
+        await bench.advance(600)
+        await bench.frame(status=4, odo=18031, battery_soc=53, speed=30)
+
+    await cruise(bench, 18031, 4, soc=50)
+    await finish(bench, 18035)
+
+    # 25 km d'arriéré + 4 km de trajet, sans trajet fantôme de 25 km
+    assert bench.num("tracked_distance") == pytest.approx(5064.3 + 29)
+    assert all(float(trip["distance"]) <= 6 for trip in bench.trips), bench.trips
+    assert 4 <= float(bench.trips[-1]["distance"]) <= 6
+
+
+async def test_odometer_arriving_while_the_start_is_being_written(bench, event_log):
+    """Le relevé d'odomètre tombe entre « trajet actif » et la lecture de
+    l'ancien odo_fin : les 25 km ne doivent pas disparaître."""
+    import asyncio
+    from unittest.mock import patch
+    from custom_components.silencescooter import automations
+
+    await parked_at_18006(bench)
+    original = automations.set_writable_sensor_value
+    armed = [True]
+
+    async def odo_arrives_first(hass, entity_id, value):
+        if armed[0] and entity_id.endswith("max_speed") and value == 0:
+            armed[0] = False
+            bench.raw(odo=18031)
+            for _ in range(20):
+                await asyncio.sleep(0)
+        await original(hass, entity_id, value)
+
+    with patch.object(automations, "set_writable_sensor_value", odo_arrives_first):
+        await bench.frame(status=4, battery_soc=58, speed=20)
+    assert not armed[0]
+    assert bench.num("odo_debut") == 18031
+    assert bench.num("tracked_distance") == pytest.approx(5064.3 + 25)
+    assert "Untracked distance recovered: 25km" in event_log()
+
+
+async def test_restart_in_the_middle_of_a_trip_keeps_the_start(bench):
+    await bench.setup()
+    await bench.frame(status=0, odo=18040, battery_soc=80, speed=0)
+    await bench.advance(600)
+    await bench.frame(status=4, odo=18040, battery_soc=80, speed=30)
+    await cruise(bench, 18040, 3)
+
+    # redémarrage : entités restaurées, mémoire du moteur perdue
+    entry = bench.hass.config_entries.async_entries("silencescooter")[0]
+    bench.raw(odo="unknown", status="unavailable")
+    await bench.hass.config_entries.async_reload(entry.entry_id)
+    await bench.settle()
+    bench.hass.data["silencescooter"].pop("trip_tracking_state", None)
+    await bench.hass.config_entries.async_reload(entry.entry_id)
+    await bench.settle()
+    assert bench.trip_active()
+    assert bench.num("odo_debut") == 18040
+
+    await bench.advance(20)
+    await bench.frame(status=4, odo=18044, battery_soc=76, speed=30)
+    assert bench.num("odo_debut") == 18040
+    await cruise(bench, 18044, 2)
+    await finish(bench, 18046)
+    assert float(bench.trips[0]["distance"]) == 6
