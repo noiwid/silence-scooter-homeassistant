@@ -3,7 +3,6 @@
 import logging
 from datetime import datetime
 from typing import Optional
-import zoneinfo
 
 from homeassistant.components.datetime import DateTimeEntity
 from homeassistant.config_entries import ConfigEntry
@@ -26,8 +25,6 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Datetime entities for Silence Scooter."""
-    from homeassistant.exceptions import ConfigEntryNotReady
-
     # Get IMEI and multi_device from config entry
     imei = config_entry.data.get(CONF_IMEI, "")
     multi_device = config_entry.data.get(CONF_MULTI_DEVICE, DEFAULT_MULTI_DEVICE)
@@ -85,23 +82,6 @@ class ScooterDateTimeEntity(DateTimeEntity, RestoreEntity):
 
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug("Attempting to restore state for %s", self.entity_id)
-
-        old_input_datetime = self.hass.states.get(f"input_datetime.{self._datetime_id}")
-        if old_input_datetime and old_input_datetime.state not in ['unknown', 'unavailable']:
-            try:
-                if _LOGGER.isEnabledFor(logging.DEBUG):
-                    _LOGGER.debug("Found old input_datetime state for %s: %s",
-                                 self.entity_id, old_input_datetime.state)
-                naive_dt = datetime.strptime(old_input_datetime.state, "%Y-%m-%d %H:%M:%S")
-                restored_value = dt_util.as_local(naive_dt)
-                self._value = restored_value
-                self._attr_native_value = restored_value
-                self.async_write_ha_state()
-                if _LOGGER.isEnabledFor(logging.DEBUG):
-                    _LOGGER.debug("Restored %s from input_datetime: %s", self.entity_id, self._value)
-                return
-            except (ValueError, TypeError) as e:
-                _LOGGER.warning("Could not convert input_datetime state for %s: %s", self.entity_id, e)
 
         if last_state := await self.async_get_last_state():
             try:

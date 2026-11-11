@@ -16,7 +16,8 @@
           "confirmation_delay": "Stop confirmation delay (seconds)",
           "pause_max_duration": "Maximum pause duration (minutes)",
           "watchdog_delay": "Offline watchdog delay (minutes)",
-          "connectivity_loss_tolerance": "Connectivity loss tolerance (minutes)"
+          "connectivity_loss_tolerance": "Connectivity loss tolerance (minutes)",
+          "imei": "IMEI (optional, 14-15 digits)"
         },
         "data_description": {
           "tariff_sensor": "Select your dynamic tariff sensor (or leave sensor.tarif_base_ttc to use the default one)",
@@ -32,6 +33,13 @@
           "watchdog_delay": "If no communication during this duration, the trip stops (e.g.: garage without network)",
           "connectivity_loss_tolerance": "When the scooter stops communicating (tunnel, dead zone, module re-registering) without having reported a stop, the trip stays open for this long before being closed, with an end time set to the last frame received. Set it above the maximum pause duration (recommended: 15 min). The watchdog waits at least this long."
         }
+      },
+      "reauth_confirm": {
+        "title": "IMEI required",
+        "description": "Multi-device mode needs the IMEI of your scooter. Enter it to continue.",
+        "data": {
+          "imei": "IMEI (14-15 digits)"
+        }
       }
     },
     "error": {
@@ -46,7 +54,9 @@
       "temp_entity_required": "You must select an external temperature sensor when 'External weather sensor' is chosen"
     },
     "abort": {
-      "single_instance_allowed": "Only one instance of this integration is allowed"
+      "single_instance_allowed": "Only one instance of this integration is allowed",
+      "already_configured": "This IMEI is already configured.",
+      "reauth_successful": "IMEI saved."
     }
   },
   "options": {

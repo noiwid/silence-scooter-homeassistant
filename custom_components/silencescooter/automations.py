@@ -22,7 +22,6 @@ from .const import (
     DEFAULT_CONNECTIVITY_LOSS_TOLERANCE,
     DEFAULT_OUTDOOR_TEMP_SOURCE,
     DEFAULT_BATTERY_CAPACITY,
-    OUTDOOR_TEMP_SOURCE_SCOOTER,
     OUTDOOR_TEMP_SOURCE_EXTERNAL,
     SENSOR_SCOOTER_AMBIENT_TEMP,
 )
@@ -130,6 +129,13 @@ def get_sensor_float_value(hass: HomeAssistant, entity_id: str, default: float =
     return default
 
 
+async def set_number(hass: HomeAssistant, entity_id: str, value: float) -> None:
+    """Écrit une entité number de l'intégration et attend la fin de l'écriture."""
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True
+    )
+
+
 async def set_writable_sensor_value(hass: HomeAssistant, entity_id: str, value: float) -> None:
     """Set value for a writable sensor.
 
@@ -164,13 +170,11 @@ def determine_trip_end_timestamp(hass: HomeAssistant, imei: str = "", multi_devi
         Timestamp string in format "YYYY-MM-DD HH:MM:SS"
     """
     def entity_id(base: str) -> str:
-        from .helpers import insert_imei_in_entity_id
         return insert_imei_in_entity_id(base, imei, multi_device)
 
     end_time_current = hass.states.get(entity_id("datetime.scooter_end_time"))
     if end_time_current and end_time_current.state not in ["unknown", "unavailable"]:
         try:
-            from .helpers import is_date_valid, get_valid_datetime
             if is_date_valid(end_time_current.state):
                 end_dt = get_valid_datetime(end_time_current.state)
                 if end_dt and end_dt > dt_util.now() - timedelta(hours=24):
@@ -182,7 +186,6 @@ def determine_trip_end_timestamp(hass: HomeAssistant, imei: str = "", multi_devi
     last_moving = hass.states.get(entity_id("datetime.scooter_last_moving_time"))
     if last_moving and last_moving.state not in ["unknown", "unavailable"]:
         try:
-            from .helpers import is_date_valid
             # last_moving_time n'est écrit qu'à l'arrêt (is_moving on→off). Si
             # le scooter est encore en marche (arrêt manuel), la valeur date
             # d'un arrêt PRÉCÉDENT : durée nulle ou tronquée. On retombe alors
@@ -203,7 +206,6 @@ def determine_trip_end_timestamp(hass: HomeAssistant, imei: str = "", multi_devi
         last_up = hass.states.get(entity_id("sensor.silence_scooter_last_update"))
         if last_up and last_up.state not in ["unknown", "unavailable"]:
             try:
-                from .helpers import is_date_valid
                 if is_date_valid(last_up.state):
                     _LOGGER.info("Using last_update (scooter unavailable): %s", last_up.state)
                     return last_up.state
@@ -248,10 +250,8 @@ async def calculate_trip_duration(
         Trip duration in minutes (0 if calculation fails)
     """
     try:
-        from .helpers import is_date_valid, get_valid_datetime
 
         def entity_id(base: str) -> str:
-            from .helpers import insert_imei_in_entity_id
             return insert_imei_in_entity_id(base, imei, multi_device)
 
         dt_start = None
@@ -317,7 +317,6 @@ async def update_trip_statistics(
         multi_device: Whether multi-device mode is enabled
     """
     def entity_id(base: str) -> str:
-        from .helpers import insert_imei_in_entity_id
         return insert_imei_in_entity_id(base, imei, multi_device)
 
     NUMBER_TRACKED_DISTANCE = entity_id("number.scooter_tracked_distance")
@@ -326,28 +325,12 @@ async def update_trip_statistics(
     # Update tracked_distance
     tracked_dist = get_sensor_float_value(hass, NUMBER_TRACKED_DISTANCE, 0.0)
     tracked_dist += distance
-    await hass.services.async_call(
-        "number",
-        SERVICE_SET_VALUE,
-        {
-            "entity_id": NUMBER_TRACKED_DISTANCE,
-            "value": tracked_dist
-        },
-        blocking=True
-    )
+    await set_number(hass, NUMBER_TRACKED_DISTANCE, tracked_dist)
 
     # Update tracked_battery_used
     tracked_batt = get_sensor_float_value(hass, NUMBER_TRACKED_BATT_USED, 0.0)
     tracked_batt += batt_consumption
-    await hass.services.async_call(
-        "number",
-        SERVICE_SET_VALUE,
-        {
-            "entity_id": NUMBER_TRACKED_BATT_USED,
-            "value": tracked_batt
-        },
-        blocking=True
-    )
+    await set_number(hass, NUMBER_TRACKED_BATT_USED, tracked_batt)
 
     # Update energy_consumption_base
     energy_val = get_sensor_float_value(hass, entity_id("sensor.scooter_energy_consumption"), 0.0)
@@ -365,15 +348,7 @@ async def update_trip_statistics(
             ("number.scooter_capacity_energy_sum", trip_energy),
             ("number.scooter_capacity_soc_sum", batt_consumption),
         ):
-            await hass.services.async_call(
-                "number",
-                SERVICE_SET_VALUE,
-                {
-                    "entity_id": entity_id(base),
-                    "value": round(get_sensor_float_value(hass, entity_id(base), 0.0) * 0.9 + added, 3),
-                },
-                blocking=True
-            )
+            await set_number(hass, entity_id(base), round(get_sensor_float_value(hass, entity_id(base), 0.0) * 0.9 + added, 3))
 
     # Le template scooter_energy_consumption refuse toute hausse > 5.6 kWh
     # (pic du compteur brut). Un vrai retard plus grand (HA ou serveur coupés
@@ -392,15 +367,7 @@ async def update_trip_statistics(
             gap_end, energy_val, energy_val + gap_end,
         )
         energy_val += gap_end
-    await hass.services.async_call(
-        "number",
-        SERVICE_SET_VALUE,
-        {
-            "entity_id": entity_id("number.scooter_energy_consumption_base"),
-            "value": energy_val
-        },
-        blocking=True
-    )
+    await set_number(hass, entity_id("number.scooter_energy_consumption_base"), energy_val)
 
 
 # ============================================================================
@@ -431,7 +398,6 @@ async def async_setup_automations(
     # Helper to generate entity IDs with IMEI suffix
     def entity_id(base: str) -> str:
         """Generate entity ID for this scooter's IMEI."""
-        from .helpers import insert_imei_in_entity_id
         # Use insert_imei_in_entity_id to place IMEI before last element if multi_device
         return insert_imei_in_entity_id(base, imei, multi_device)
 
@@ -453,11 +419,6 @@ async def async_setup_automations(
 
     # Entités gérées par la logique stop_trip
     NUMBER_ODO_FIN = entity_id("number.scooter_odo_fin")
-    SENSOR_LAST_TRIP_DISTANCE = entity_id("sensor.scooter_last_trip_distance")  # Writable sensor
-    SENSOR_LAST_TRIP_DURATION = entity_id("sensor.scooter_last_trip_duration")  # Writable sensor
-    SENSOR_LAST_TRIP_AVG_SPEED = entity_id("sensor.scooter_last_trip_avg_speed")  # Writable sensor
-    SENSOR_LAST_TRIP_MAX_SPEED = entity_id("sensor.scooter_last_trip_max_speed")  # Writable sensor
-    SENSOR_LAST_TRIP_BATT_CONSUMPTION = entity_id("sensor.scooter_last_trip_battery_consumption")  # Writable sensor
     NUMBER_BATT_SOC_FIN = entity_id("number.scooter_battery_soc_fin")
     NUMBER_TRACKED_DISTANCE = entity_id("number.scooter_tracked_distance")
     NUMBER_TRACKED_BATT_USED = entity_id("number.scooter_tracked_battery_used")
@@ -499,10 +460,6 @@ async def async_setup_automations(
     # module-level function; it cannot capture local variables here.
     #
     # Keys:
-    #   last_trip_start_monotonic: monotonic time() of the last trip start
-    #     (used by the ODO/battery tracking handlers to skip the stale-
-    #     value repair during the first 5s to avoid a race with
-    #     _do_last_start() writing odo_debut).
     #   odo_tracking_fired / battery_tracking_fired: set by the tracking
     #     handlers on their first firing during the current trip. Reset at
     #     trip start. do_stop_trip reads them to distinguish "tracked
@@ -514,7 +471,6 @@ async def async_setup_automations(
     hass.data.setdefault(DOMAIN, {}).setdefault(
         _tracking_key(imei),
         {
-            "last_trip_start_monotonic": None,
             "odo_tracking_fired": False,
             "battery_tracking_fired": False,
             "last_telemetry_utc": None,
@@ -522,28 +478,6 @@ async def async_setup_automations(
         },
     )
     _tracking_state = hass.data[DOMAIN][_tracking_key(imei)]
-
-    # Backwards-compatible local dict wrappers so the existing closures
-    # below keep working without change. They all write/read via the
-    # shared hass.data dict.
-    class _StateRef:
-        def __init__(self, key):
-            self._key = key
-
-        def get(self, default=None):
-            return _tracking_state.get(self._key, default)
-
-        def __setitem__(self, k, v):
-            assert k == "value"
-            _tracking_state[self._key] = v
-
-        def __getitem__(self, k):
-            assert k == "value"
-            return _tracking_state.get(self._key)
-
-    last_trip_start_monotonic = _StateRef("last_trip_start_monotonic")
-    odo_tracking_fired = _StateRef("odo_tracking_fired")
-    battery_tracking_fired = _StateRef("battery_tracking_fired")
 
     #
     # Fonction helper pour vérifier si un trajet est en cours
@@ -753,9 +687,6 @@ async def async_setup_automations(
         if not old_state or not new_state:
             return
 
-        from datetime import timedelta
-        from homeassistant.util.dt import now as ha_now
-
         # ⚠️ On ignore uniquement les events de "off" déclenchés dans les 10s après démarrage HA
         if (dt_util.utcnow() - STARTUP_TIME) < timedelta(seconds=10):
             _LOGGER.debug("🔄 Ignoring trip_status_off due to HA recent startup")
@@ -868,7 +799,7 @@ async def async_setup_automations(
                         _LOGGER.info("⏱️ Timer de tolérance expiré mais trajet déjà clôturé, rien à faire")
                         return
                     _LOGGER.info("⏱️ Timer de tolérance terminé (%d min), arrêt définitif du trajet", pause_duration_min)
-                    await do_log_event(hass, f"Trip auto-stopped: {stop_reason} ({pause_duration_min}min)")
+                    await log_event(hass, f"Trip auto-stopped: {stop_reason} ({pause_duration_min}min)")
                     await do_stop_trip(hass, imei=imei, multi_device=multi_device, reason=stop_reason)
 
                 task = hass.loop.call_later(duration_seconds, lambda: hass.async_create_task(_on_tolerance_expired()))
@@ -919,7 +850,7 @@ async def async_setup_automations(
                     # qui est appelé lors de la reprise du trajet (trip_status: off → on)
                     _LOGGER.debug("⏱️ Délai de confirmation (2 min) ignoré - pas une pause réelle")
 
-                    await do_log_event(hass, "Auto stop trip (confirmed after 2min)")
+                    await log_event(hass, "Auto stop trip (confirmed after 2min)")
                     await do_stop_trip(hass, imei=imei, multi_device=multi_device, reason="auto-confirmed")
                 else:
                     _LOGGER.info("🔄 CONFIRM OFF: état changé -> annulation de l'arrêt")
@@ -1023,7 +954,7 @@ async def async_setup_automations(
             tolerance_task = scheduled_tasks.pop("tolerance_timer", None)
             if tolerance_task:
                 tolerance_task.cancel()
-            await do_log_event(hass, "Auto stop trip (status 0 after signal loss)")
+            await log_event(hass, "Auto stop trip (status 0 after signal loss)")
             await do_stop_trip(hass, imei=imei, multi_device=multi_device, reason="auto-confirmed")
 
         # Annulé par handle_stop_timer_if_restart si le scooter repart
@@ -1071,7 +1002,7 @@ async def async_setup_automations(
                 if pause_start and is_date_valid(pause_start.state):
                     hass.async_create_task(_record_pause_end())
 
-                hass.async_create_task(do_log_event(hass, "Pause stopped, trip restarted"))
+                hass.async_create_task(log_event(hass, "Pause stopped, trip restarted"))
     
     async def _reset_pause_start():
         """Remet la sentinelle sur pause_start (pause traitée ou ignorée)."""
@@ -1146,15 +1077,7 @@ async def async_setup_automations(
                     else:
                         current_pause = 0
 
-                    await hass.services.async_call(
-                        "number",
-                        "set_value",
-                        {
-                            "entity_id": entity_id("number.scooter_pause_duration"),
-                            "value": current_pause + pause_duration
-                        },
-                        blocking=True
-                    )
+                    await set_number(hass, entity_id("number.scooter_pause_duration"), current_pause + pause_duration)
                     
                     _LOGGER.info("Pause terminée : durée %.1f min, total pauses: %.1f min",
                                 pause_duration, current_pause + pause_duration)
@@ -1188,7 +1111,7 @@ async def async_setup_automations(
             hass.async_create_task(_process_stop_trip_now())
 
     async def _process_stop_trip_now():
-        await do_log_event(hass, "Manual stop button clicked")
+        await log_event(hass, "Manual stop button clicked")
 
         # Annuler toutes les tâches programmées si existantes
         if scheduled_tasks.get("trip_off_delay"):
@@ -1280,10 +1203,8 @@ async def async_setup_automations(
         if tracked_dist > 0:
             updates.append((NUMBER_TRACKED_BATT_USED, tracked_batt + km * tracked_batt / tracked_dist))
         for number, value in updates:
-            await hass.services.async_call(
-                "number", "set_value", {"entity_id": number, "value": round(value, 1)}, blocking=True
-            )
-        await do_log_event(hass, f"Untracked distance recovered: {km:.0f}km")
+            await set_number(hass, number, round(value, 1))
+        await log_event(hass, f"Untracked distance recovered: {km:.0f}km")
 
     async def _do_last_start():
         # Vérifier une dernière fois qu'un trajet n'est pas déjà en cours
@@ -1297,18 +1218,10 @@ async def async_setup_automations(
 
             
         # (1) Appelle 'silencescooter.log_event' avec message "Start trip triggered"
-        await do_log_event(hass, "Start trip triggered")
+        await log_event(hass, "Start trip triggered")
         
         # Réinitialiser la durée totale des pauses
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {
-                "entity_id": entity_id("number.scooter_pause_duration"),
-                "value": 0
-            },
-            blocking=True
-        )
+        await set_number(hass, entity_id("number.scooter_pause_duration"), 0)
 
         # Réinitialiser l'heure de début de pause
         await hass.services.async_call(
@@ -1337,15 +1250,7 @@ async def async_setup_automations(
 
         # (4) input_number.scooter_odo_debut => sensor.silence_scooter_odo
         odo_val = get_sensor_float_value(hass, SENSOR_SCOOTER_ODO, 0.0, fallback_entity=entity_id("sensor.scooter_odo_display"))
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {
-                "entity_id": NUMBER_ODO_DEBUT,
-                "value": odo_val
-            },
-            blocking=True
-        )
+        await set_number(hass, NUMBER_ODO_DEBUT, odo_val)
         # L'odomètre a avancé depuis la fin du trajet précédent : ces km ont
         # été roulés sans trajet enregistré, on les rend au suivi.
         if previous_fin > 0:
@@ -1354,15 +1259,7 @@ async def async_setup_automations(
         # odo_fin repart du même point : handle_track_odo ne fait que le
         # monter, donc un seul relevé aberrant trop haut restait pour tous
         # les trajets suivants (distances de centaines de km).
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {
-                "entity_id": NUMBER_ODO_FIN,
-                "value": odo_val
-            },
-            blocking=True
-        )
+        await set_number(hass, NUMBER_ODO_FIN, odo_val)
 
         # (5) datetime.scooter_start_time => heure de mesure du relevé qui a
         # déclenché le départ (publiée avant le status par le serveur), sinon now
@@ -1386,27 +1283,14 @@ async def async_setup_automations(
 
         # (6) input_number.scooter_battery_soc_debut => sensor.silence_scooter_battery_soc
         batt_val = get_sensor_float_value(hass, SENSOR_BATT_SOC, 0.0, fallback_entity=entity_id("sensor.scooter_battery_display"))
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {
-                "entity_id": NUMBER_BATT_SOC_DEBUT,
-                "value": batt_val
-            },
-            blocking=True
-        )
+        await set_number(hass, NUMBER_BATT_SOC_DEBUT, batt_val)
         
         _LOGGER.info("✅ TRIP STARTED: odo_start=%.1f, battery_start=%.1f%%", odo_val, batt_val)
 
-        # Record the start timestamp for the ODO/battery tracking handlers
-        # to use as a grace-period anchor (see handle_track_odo).
-        import time as _time
-        last_trip_start_monotonic["value"] = _time.monotonic()
-
         # Reset tracking-fired flags so do_stop_trip can tell whether the
         # live handlers actually ran during this trip.
-        odo_tracking_fired["value"] = False
-        battery_tracking_fired["value"] = False
+        _tracking_state["odo_tracking_fired"] = False
+        _tracking_state["battery_tracking_fired"] = False
         _tracking_state["pause_is_connectivity_loss"] = False
         _tracking_state["energy_gap_at_start"] = get_energy_gap(hass, imei, multi_device)
         # Lu en fin de démarrage : le compteur d'énergie de la même rafale MQTT
@@ -1491,18 +1375,13 @@ async def async_setup_automations(
 
     async def _do_track_odo(new_odo: float):
         # Mark that tracking fired at least once for this trip.
-        odo_tracking_fired["value"] = True
+        _tracking_state["odo_tracking_fired"] = True
 
         # Update odo_fin continuously so that the stop path never reads a
         # stale or unavailable value.
         current_fin = get_sensor_float_value(hass, NUMBER_ODO_FIN, 0.0)
         if new_odo > current_fin:
-            await hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": NUMBER_ODO_FIN, "value": new_odo},
-                blocking=True,
-            )
+            await set_number(hass, NUMBER_ODO_FIN, new_odo)
 
         # Réparation de odo_debut noté sur une vieille valeur (capteur
         # inconnu ou en cache au départ). Réévaluée à chaque relevé, sans
@@ -1519,12 +1398,7 @@ async def async_setup_automations(
             "🔧 ODO +%.1f km en %.0fs de trajet : odo_debut %.1f était périmé, corrigé à %.1f",
             new_odo - current_debut, elapsed_s, current_debut, new_odo,
         )
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {"entity_id": NUMBER_ODO_DEBUT, "value": new_odo},
-            blocking=True,
-        )
+        await set_number(hass, NUMBER_ODO_DEBUT, new_odo)
         # Les km retirés du trajet ont bien été roulés (avant lui)
         await _recover_untracked_km(new_odo - current_debut)
 
@@ -1572,15 +1446,10 @@ async def async_setup_automations(
 
     async def _do_track_battery(new_soc: float, old_state):
         # Mark that tracking fired at least once for this trip.
-        battery_tracking_fired["value"] = True
+        _tracking_state["battery_tracking_fired"] = True
 
         # Always keep odo_fin's battery counterpart in sync
-        await hass.services.async_call(
-            "number",
-            "set_value",
-            {"entity_id": NUMBER_BATT_SOC_FIN, "value": new_soc},
-            blocking=True,
-        )
+        await set_number(hass, NUMBER_BATT_SOC_FIN, new_soc)
 
         # Skip repair after HA restart only. PAS de délai de grâce après le
         # départ : le vrai SoC arrive souvent quelques millisecondes après le
@@ -1617,12 +1486,7 @@ async def async_setup_automations(
                 "battery_soc_debut from %.1f to %.1f",
                 prev_soc, new_soc, jump, current_debut, new_soc,
             )
-            await hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": NUMBER_BATT_SOC_DEBUT, "value": new_soc},
-                blocking=True,
-            )
+            await set_number(hass, NUMBER_BATT_SOC_DEBUT, new_soc)
 
     remove_track_battery = async_track_state_change_event(
         hass, [SENSOR_BATT_SOC], handle_track_battery
@@ -1658,7 +1522,7 @@ async def async_setup_automations(
                 pause_max_min = get_config_value(hass, CONF_PAUSE_MAX_DURATION, DEFAULT_PAUSE_MAX_DURATION, imei)
                 if (dt_util.utcnow() - status_st.last_changed).total_seconds() > pause_max_min * 60:
                     _LOGGER.info("🔔 Watchdog: trajet ouvert sans minuteur d'arrêt depuis >%s min, clôture", pause_max_min)
-                    await do_log_event(hass, "Watchdog: Auto stop trip (stop timers lost)")
+                    await log_event(hass, "Watchdog: Auto stop trip (stop timers lost)")
                     await do_stop_trip(hass, imei=imei, multi_device=multi_device, reason="watchdog-timers-lost")
                     return
             
@@ -1713,7 +1577,7 @@ async def async_setup_automations(
                                 f"Watchdog: no scooter update for >{watchdog_delay_min}min",
                                 source="watchdog",
                             )
-                        await do_log_event(hass, "Watchdog: Auto stop trip (no update)")
+                        await log_event(hass, "Watchdog: Auto stop trip (no update)")
                         await do_stop_trip(hass, imei=imei, multi_device=multi_device, reason="watchdog-no-update")
             except Exception as e:
                 _LOGGER.error("Erreur dans watchdog_check_trip_end: %s", e)
@@ -1760,15 +1624,6 @@ async def async_setup_automations(
     return cancel_listeners
 
 
-async def do_log_event(hass: HomeAssistant, message: str):
-    """Log an event via the helper function."""
-    _LOGGER.info("LOG EVENT: %s", message)
-    try:
-        await log_event(hass, message)
-    except Exception as exc:
-        _LOGGER.error("Failed to call log_event helper: %s", exc)
-
-
 async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool = False, reason: str = "Manual stop"):
     """Stop the current trip and update all trip-related entities.
 
@@ -1785,24 +1640,17 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
     """
     _LOGGER.info("STOP TRIP TRIGGERED: reason=%s", reason)
 
-    # Retrieve trip-tracking flags from hass.data (populated by
-    # setup_automations). They are dicts with key "value" to keep the
-    # read/write pattern uniform with the closure-based tracking in
-    # setup_automations. Fallback to no-ops if the state isn't there
-    # (e.g. very first run before setup_automations initialised it).
+    # Trip-tracking flags shared with setup_automations through hass.data
+    # (empty before setup_automations initialised them).
     _tracking_state = hass.data.get(DOMAIN, {}).get(
         _tracking_key(imei),
         {
-            "last_trip_start_monotonic": None,
             "odo_tracking_fired": False,
             "battery_tracking_fired": False,
         },
     )
-    odo_tracking_fired = {"value": _tracking_state.get("odo_tracking_fired", False)}
-    battery_tracking_fired = {"value": _tracking_state.get("battery_tracking_fired", False)}
 
     def entity_id(base: str) -> str:
-        from .helpers import insert_imei_in_entity_id
         return insert_imei_in_entity_id(base, imei, multi_device)
 
     # Entity IDs for this scooter
@@ -1856,7 +1704,7 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
         tracked_fin = get_sensor_float_value(hass, NUMBER_ODO_FIN, 0.0)
         live_odo = get_sensor_float_value(hass, SENSOR_SCOOTER_ODO, 0.0, fallback_entity=entity_id("sensor.scooter_odo_display"))
 
-        if odo_tracking_fired.get("value") and tracked_fin > 0:
+        if _tracking_state.get("odo_tracking_fired") and tracked_fin > 0:
             # Tracking fired — trust it but take max with live sensor as
             # a safety net (live may have advanced since the last tracked
             # update, e.g. between the last ODO tick and the stop).
@@ -1866,15 +1714,7 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
             odo_fin_val = live_odo
 
         if odo_fin_val != tracked_fin:
-            await hass.services.async_call(
-                "number",
-                SERVICE_SET_VALUE,
-                {
-                    "entity_id": NUMBER_ODO_FIN,
-                    "value": odo_fin_val
-                },
-                blocking=True
-            )
+            await set_number(hass, NUMBER_ODO_FIN, odo_fin_val)
 
         # 4) Calculate trip distance
         odo_debut_val = get_sensor_float_value(hass, NUMBER_ODO_DEBUT, 0.0)
@@ -1919,7 +1759,7 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
         # comparing values — the first tracked value may coincidentally
         # equal the debut (e.g. SoC didn't change in the first few secs).
         tracked_fin_val = None
-        if battery_tracking_fired.get("value"):
+        if _tracking_state.get("battery_tracking_fired"):
             tracked_fin = hass.states.get(NUMBER_BATT_SOC_FIN)
             if tracked_fin and tracked_fin.state not in ["unknown", "unavailable"]:
                 try:
@@ -1932,15 +1772,7 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
         else:
             batt_soc_fin_val = tracked_fin_val
 
-        await hass.services.async_call(
-            "number",
-            SERVICE_SET_VALUE,
-            {
-                "entity_id": NUMBER_BATT_SOC_FIN,
-                "value": batt_soc_fin_val
-            },
-            blocking=True
-        )
+        await set_number(hass, NUMBER_BATT_SOC_FIN, batt_soc_fin_val)
 
         # 8) Calculate battery consumption
         # Clamp to [0, 100] — a trip cannot consume more than the full pack.
@@ -1972,12 +1804,7 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
             _LOGGER.warning("Trip not recorded (rejected/ignored) — statistics left untouched")
             # odo_fin revient au départ : les km de ce trajet seront rendus
             # au suivi par _recover_untracked_km au prochain départ.
-            await hass.services.async_call(
-                "number",
-                SERVICE_SET_VALUE,
-                {"entity_id": NUMBER_ODO_FIN, "value": odo_debut_val},
-                blocking=True,
-            )
+            await set_number(hass, NUMBER_ODO_FIN, odo_debut_val)
 
         # 11) Update entities
         await hass.services.async_call(
@@ -2030,7 +1857,6 @@ async def do_update_trips_history(hass: HomeAssistant, imei: str = "", multi_dev
     _LOGGER.info("UPDATING TRIP HISTORY")
 
     def entity_id(base: str) -> str:
-        from .helpers import insert_imei_in_entity_id
         return insert_imei_in_entity_id(base, imei, multi_device)
 
     # Entity IDs for this scooter
@@ -2252,7 +2078,6 @@ async def setup_persistent_sensors_update(hass: HomeAssistant, imei: str = "", m
     _LOGGER.info("Setting up persistent sensors auto-update for IMEI: %s", imei)
 
     def entity_id(base: str) -> str:
-        from .helpers import insert_imei_in_entity_id
         return insert_imei_in_entity_id(base, imei, multi_device)
 
     # Entity IDs for this scooter

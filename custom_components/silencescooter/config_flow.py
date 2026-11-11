@@ -25,7 +25,6 @@ from .const import (
     CONF_MULTI_DEVICE,
     CONF_DEVICE_TRACKER,
     CONF_TRACKER_MIN_DISTANCE,
-    DEFAULT_TARIFF_SENSOR,
     DEFAULT_CHARGER_EFFICIENCY,
     DEFAULT_CONFIRMATION_DELAY,
     DEFAULT_PAUSE_MAX_DURATION,
@@ -33,7 +32,6 @@ from .const import (
     DEFAULT_CONNECTIVITY_LOSS_TOLERANCE,
     DEFAULT_USE_TRACKED_DISTANCE,
     DEFAULT_OUTDOOR_TEMP_SOURCE,
-    DEFAULT_OUTDOOR_TEMP_ENTITY,
     DEFAULT_MULTI_DEVICE,
     DEFAULT_DEVICE_TRACKER,
     DEFAULT_TRACKER_MIN_DISTANCE,
@@ -246,10 +244,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=data_schema,
             errors=errors,
         )
-
-    async def async_step_import(self, import_info: dict[str, Any]) -> FlowResult:
-        """Handle import from configuration.yaml."""
-        return await self.async_step_user(import_info)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
         """Handle reauth flow for migration from v1 to v2."""

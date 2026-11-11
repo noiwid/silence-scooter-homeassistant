@@ -467,7 +467,6 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         if device_id:
             # Reset counters for specific device
-            device_registry = dr.async_get(hass)
             entity_registry = er.async_get(hass)
 
             # Find all entities for this device
@@ -537,7 +536,6 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if device_id:
             # Get IMEI suffix from device
             device_registry = dr.async_get(hass)
-            entity_registry = er.async_get(hass)
 
             device = device_registry.async_get(device_id)
             if not device:
@@ -707,7 +705,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["config"] = entry.data
 
         imei_log = imei[-4:] if imei else "single-device"
-        _LOGGER.info("Storage initialized for %s with config: %s", imei_log, entry.data)
+        _LOGGER.info("Storage initialized for %s", imei_log)
 
         # Load platforms (they will get IMEI from entry.data)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
