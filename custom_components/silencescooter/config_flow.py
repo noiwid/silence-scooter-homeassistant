@@ -277,13 +277,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                     # Update title with IMEI
                     imei_short = imei[-4:] if len(imei) >= 4 else imei
-                    self.hass.config_entries.async_update_entry(
+                    # Recharge l'entrée : son setup avait échoué faute d'IMEI
+                    return self.async_update_reload_and_abort(
                         entry,
                         data=updated_data,
                         title=f"Silence Scooter ({imei_short})",
                     )
-
-                    return self.async_abort(reason="reauth_successful")
 
             except vol.Invalid as e:
                 errors[CONF_IMEI] = str(e)
@@ -332,6 +331,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 # Merge user_input with existing data to preserve IMEI and other init fields
                 updated_data = dict(self.config_entry.data)
                 updated_data.update(user_input)
+                # Champ vidé = clé absente de la saisie : on retire le capteur
+                for key in (CONF_TARIFF_SENSOR, CONF_OUTDOOR_TEMP_ENTITY):
+                    if not user_input.get(key):
+                        updated_data.pop(key, None)
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
                     data=updated_data,
@@ -340,19 +343,16 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         current_data = self.config_entry.data
 
-        # Only set default for tariff sensor if one is configured
-        tariff_default = current_data.get(CONF_TARIFF_SENSOR)
-        if tariff_default:
-            tariff_optional = vol.Optional(CONF_TARIFF_SENSOR, default=tariff_default)
-        else:
-            tariff_optional = vol.Optional(CONF_TARIFF_SENSOR)
-
-        # Only set default for outdoor temp entity if one is configured
-        temp_entity_default = current_data.get(CONF_OUTDOOR_TEMP_ENTITY)
-        if temp_entity_default:
-            temp_entity_optional = vol.Optional(CONF_OUTDOOR_TEMP_ENTITY, default=temp_entity_default)
-        else:
-            temp_entity_optional = vol.Optional(CONF_OUTDOOR_TEMP_ENTITY)
+        # suggested_value et non default : un défaut revient quand on vide
+        # le champ, et le capteur ne pouvait plus être retiré.
+        tariff_optional = vol.Optional(
+            CONF_TARIFF_SENSOR,
+            description={"suggested_value": current_data.get(CONF_TARIFF_SENSOR)},
+        )
+        temp_entity_optional = vol.Optional(
+            CONF_OUTDOOR_TEMP_ENTITY,
+            description={"suggested_value": current_data.get(CONF_OUTDOOR_TEMP_ENTITY)},
+        )
 
         data_schema = vol.Schema({
             tariff_optional: selector.EntitySelector(

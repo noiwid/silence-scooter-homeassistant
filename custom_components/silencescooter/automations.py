@@ -32,7 +32,7 @@ from .helpers import (
     insert_imei_in_entity_id, get_history_file,
 )
 from .errors import ErrorCategory, ErrorSeverity, get_error_detector
-from .record_time import usable_record_time
+from .record_time import odo_start_is_stale, usable_record_time
 
 STARTUP_TIME = dt_util.utcnow()
 
@@ -1290,6 +1290,11 @@ async def async_setup_automations(
         if is_trip_active():
             _LOGGER.info("⚠️ Trajet déjà actif dans _do_last_start, aborting")
             return
+
+        # Lu avant tout await : dès que le trajet est actif, handle_track_odo
+        # fait monter odo_fin et l'écart avec le trajet précédent disparaît.
+        previous_fin = get_sensor_float_value(hass, NUMBER_ODO_FIN, 0.0)
+
             
         # (1) Appelle 'silencescooter.log_event' avec message "Start trip triggered"
         await do_log_event(hass, "Start trip triggered")
@@ -1343,7 +1348,6 @@ async def async_setup_automations(
         )
         # L'odomètre a avancé depuis la fin du trajet précédent : ces km ont
         # été roulés sans trajet enregistré, on les rend au suivi.
-        previous_fin = get_sensor_float_value(hass, NUMBER_ODO_FIN, 0.0)
         if previous_fin > 0:
             await _recover_untracked_km(odo_val - previous_fin)
 
@@ -1458,7 +1462,6 @@ async def async_setup_automations(
     @callback
     def handle_track_odo(event):
         new_state = event.data.get("new_state")
-        old_state = event.data.get("old_state")
         if not new_state or new_state.state in ["unknown", "unavailable"]:
             return
 
@@ -1484,21 +1487,9 @@ async def async_setup_automations(
             if start_dt and (dt_util.now() - start_dt).total_seconds() > 86400:
                 return
 
-        hass.async_create_task(_do_track_odo(new_odo, old_state))
+        hass.async_create_task(_do_track_odo(new_odo))
 
-    async def _do_track_odo(new_odo: float, old_state):
-        # Skip repair logic during the first 5 seconds after a trip start
-        # to avoid racing with _do_last_start() writing odo_debut.
-        import time as _time
-        from datetime import timedelta
-        start_mono = last_trip_start_monotonic.get("value")
-        within_grace = start_mono is not None and (_time.monotonic() - start_mono) < 10.0
-
-        # Also skip repair within 10s of HA startup: if HA restarted mid-trip,
-        # MQTT sensors fire immediately on reconnect and may legitimately
-        # "jump" from unknown/stale state, which should not trigger repair.
-        within_startup = (dt_util.utcnow() - STARTUP_TIME) < timedelta(seconds=10)
-
+    async def _do_track_odo(new_odo: float):
         # Mark that tracking fired at least once for this trip.
         odo_tracking_fired["value"] = True
 
@@ -1513,65 +1504,29 @@ async def async_setup_automations(
                 blocking=True,
             )
 
-        # Repair is gated by the grace period — too early, odo_debut may
-        # not even be written yet. Also gated by HA-startup grace to avoid
-        # spurious repairs on reconnect after a restart.
-        if within_grace or within_startup:
-            return
-
-        # Repair odo_debut if it was captured while the sensor was stale or
-        # unavailable. We detect this by looking at the previous ODO state:
-        # if it jumped significantly (> 5 km) between two consecutive
-        # readings, the old value was cached/stale and the trip's odo_debut
-        # is almost certainly wrong.
+        # Réparation de odo_debut noté sur une vieille valeur (capteur
+        # inconnu ou en cache au départ). Réévaluée à chaque relevé, sans
+        # dépendre du relevé précédent : après un redémarrage de HA il est
+        # « unknown », et tant que _do_last_start n'a pas écrit la nouvelle
+        # heure de départ, celle du trajet précédent rend tout écart plausible.
         current_debut = get_sensor_float_value(hass, NUMBER_ODO_DEBUT, 0.0)
-        if current_debut <= 0 or old_state is None:
+        start_st = hass.states.get(INPUT_DT_START_TIME)
+        start_dt = get_valid_datetime(start_st.state) if start_st and is_date_valid(start_st.state) else None
+        elapsed_s = (dt_util.now() - start_dt).total_seconds() if start_dt else None
+        if not odo_start_is_stale(current_debut, new_odo, elapsed_s):
             return
-
-        try:
-            prev_odo = float(old_state.state) if old_state.state not in ["unknown", "unavailable"] else None
-        except (ValueError, TypeError):
-            prev_odo = None
-
-        if prev_odo is None:
-            return
-
-        jump = new_odo - prev_odo
-        # A jump > 5 km in a single update means the old value was stale.
-        # If odo_debut was captured close to prev_odo (within 2 km), it is
-        # almost certainly the stale value — repair it to new_odo.
-        if jump > 5 and abs(current_debut - prev_odo) < 2 and new_odo > current_debut:
-            # …sauf si le saut est compatible avec du roulage réel pendant une
-            # coupure de connectivité : le scooter bufferise et l'ODO peut
-            # légitimement avancer de plusieurs km entre deux trames. On ne
-            # répare que si le kilométrage est IMPLAUSIBLE pour le temps écoulé
-            # depuis la dernière valeur (>100 km/h soutenus), sinon on
-            # écraserait des kilomètres réellement parcourus hors ligne.
-            gap_s = 0.0
-            prev_updated = getattr(old_state, "last_updated", None)
-            if prev_updated:
-                gap_s = max(0.0, (dt_util.utcnow() - prev_updated).total_seconds())
-            plausible_km = gap_s / 3600.0 * 100.0 + 2.0
-            if jump <= plausible_km:
-                _LOGGER.info(
-                    "🛣️ ODO jump +%.1f km en %.0fs plausible (segment hors ligne), "
-                    "odo_debut %.1f conservé",
-                    jump, gap_s, current_debut,
-                )
-                return
-            _LOGGER.info(
-                "🔧 ODO jump detected (%.1f -> %.1f = +%.1f km): repairing stale odo_debut "
-                "from %.1f to %.1f",
-                prev_odo, new_odo, jump, current_debut, new_odo,
-            )
-            await hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": NUMBER_ODO_DEBUT, "value": new_odo},
-                blocking=True,
-            )
-            # Les km retirés du trajet ont bien été roulés (avant lui)
-            await _recover_untracked_km(new_odo - current_debut)
+        _LOGGER.info(
+            "🔧 ODO +%.1f km en %.0fs de trajet : odo_debut %.1f était périmé, corrigé à %.1f",
+            new_odo - current_debut, elapsed_s, current_debut, new_odo,
+        )
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": NUMBER_ODO_DEBUT, "value": new_odo},
+            blocking=True,
+        )
+        # Les km retirés du trajet ont bien été roulés (avant lui)
+        await _recover_untracked_km(new_odo - current_debut)
 
     remove_track_odo = async_track_state_change_event(
         hass, [SENSOR_SCOOTER_ODO], handle_track_odo
@@ -2015,6 +1970,14 @@ async def do_stop_trip(hass: HomeAssistant, imei: str = "", multi_device: bool =
             await update_trip_statistics(hass, distance_val, batt_consumption, imei=imei, multi_device=multi_device)
         else:
             _LOGGER.warning("Trip not recorded (rejected/ignored) — statistics left untouched")
+            # odo_fin revient au départ : les km de ce trajet seront rendus
+            # au suivi par _recover_untracked_km au prochain départ.
+            await hass.services.async_call(
+                "number",
+                SERVICE_SET_VALUE,
+                {"entity_id": NUMBER_ODO_FIN, "value": odo_debut_val},
+                blocking=True,
+            )
 
         # 11) Update entities
         await hass.services.async_call(
@@ -2213,8 +2176,7 @@ async def do_update_trips_history(hass: HomeAssistant, imei: str = "", multi_dev
 
         # Get outdoor temperature from configured source (scooter or external)
         outdoor_temp_entity_id = get_outdoor_temperature_entity_id(hass, imei, multi_device)
-        outdoor_temp = hass.states.get(outdoor_temp_entity_id)
-        temp_val = float(outdoor_temp.state) if outdoor_temp and outdoor_temp.state not in ["unknown","unavailable"] else 0
+        temp_val = get_sensor_float_value(hass, outdoor_temp_entity_id, 0.0)
 
         # battery_consumed vient du capteur writable rempli par do_stop_trip
         # (étape 8) : déjà clampé [0, 100] et basé sur le tracking continu.

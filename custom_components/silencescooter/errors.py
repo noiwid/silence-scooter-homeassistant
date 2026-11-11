@@ -12,7 +12,6 @@ from typing import Optional
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -21,8 +20,6 @@ _LOGGER = logging.getLogger(__name__)
 
 class ErrorCategory(Enum):
     """Categories for classifying detected errors."""
-    SENSOR_UNAVAILABLE = "sensor_unavailable"
-    SENSOR_STALE = "sensor_stale"
     SENSOR_INVALID = "sensor_invalid"
     MQTT_DISCONNECT = "mqtt_disconnect"
     TRIP_ANOMALY = "trip_anomaly"
@@ -50,7 +47,6 @@ class ErrorEvent:
     message: str
     source: str
     entity_id: Optional[str] = None
-    details: Optional[dict] = None
 
 
 @dataclass
@@ -74,8 +70,6 @@ PATTERN_WINDOW = 3600  # 1 hour
 # Threshold for recurring error pattern detection
 PATTERN_THRESHOLD = 3
 
-# Stale sensor timeout (seconds)
-
 
 class ErrorDetector:
     """Central error detection and tracking system.
@@ -89,7 +83,6 @@ class ErrorDetector:
         self._multi_device = multi_device
         self._errors: deque[ErrorEvent] = deque(maxlen=MAX_ERROR_HISTORY)
         self._patterns: dict[str, ErrorPattern] = {}
-        self._cascade_tracker: dict[str, list[str]] = {}
         self._listeners: list = []
         self._started = False
         self._label = imei[-4:] if imei else "single"
@@ -101,7 +94,6 @@ class ErrorDetector:
         message: str,
         source: str,
         entity_id: Optional[str] = None,
-        details: Optional[dict] = None,
     ) -> None:
         """Record an error event and update pattern tracking."""
         event = ErrorEvent(
@@ -111,7 +103,6 @@ class ErrorDetector:
             message=message,
             source=source,
             entity_id=entity_id,
-            details=details,
         )
         self._errors.append(event)
 
@@ -134,10 +125,6 @@ class ErrorDetector:
                 message=message,
                 severity=severity,
             )
-
-        # Track cascade relationships
-        if entity_id:
-            self._cascade_tracker.setdefault(entity_id, []).append(pattern_key)
 
         # Log based on severity
         prefix = f"[{self._label}]" if self._imei else ""
@@ -273,10 +260,6 @@ class ErrorDetector:
             "recent_errors": recent_errors,
             "imei": self._label,
         }
-
-    def get_error_count(self) -> int:
-        """Get total number of tracked errors."""
-        return len(self._errors)
 
     def get_active_issues_count(self) -> int:
         """Get count of errors/critical in the last hour."""

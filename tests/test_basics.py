@@ -43,6 +43,7 @@ class RecordTime(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         cls.usable = staticmethod(module.usable_record_time)
+        cls.stale = staticmethod(module.odo_start_is_stale)
 
     def setUp(self):
         import datetime as dt
@@ -69,6 +70,20 @@ class RecordTime(unittest.TestCase):
         for state in ("2026-11-10T14:05:00+01:00", "unknown", "unavailable", "", None,
                       "pas une date", "2026-11-10T13:51:00"):
             self.assertIsNone(self.usable(state, self.now, self.quarter), state)
+
+    def test_odo_start_noted_on_an_old_value_is_detected(self):
+        # 11/11/2026 : départ noté à 18006, le scooter est en réalité à 18031
+        self.assertTrue(self.stale(18006, 18031, 5))
+        self.assertTrue(self.stale(18006, 18032, 600))
+        # relevé arrivé avant l'écriture de la nouvelle heure de départ :
+        # celle du trajet précédent (6 h) rend l'écart plausible, on attend
+        self.assertFalse(self.stale(18006, 18031, 6 * 3600))
+        # roulage normal, y compris après une coupure de 10 min
+        self.assertFalse(self.stale(18006, 18007, 5))
+        self.assertFalse(self.stale(18006, 18014, 600))
+        # heure de départ illisible ou départ jamais noté : on ne touche à rien
+        self.assertFalse(self.stale(18006, 18031, None))
+        self.assertFalse(self.stale(0, 18031, 5))
 
 
 try:

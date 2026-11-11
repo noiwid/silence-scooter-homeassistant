@@ -239,5 +239,3 @@ If there’s an error, back up and reset:
 ## See Also
 
 - [Complete list of entities](ENTITIES.md)
-- [Configuration guide](CONFIGURATION.md)
-- [Debugging guide](DEBUGGING.md)

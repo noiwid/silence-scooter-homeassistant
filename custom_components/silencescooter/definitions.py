@@ -219,8 +219,7 @@ TRIGGER_SENSORS = {
                 {% set end_time = states('datetime.scooter_end_time') | as_datetime %}
                 {% if end_time and end_time.year > 1971 %}
                     {% set now_time = now() %}
-                    {% set end_time_utc = end_time.replace(tzinfo=now_time.tzinfo) %}
-                    {% set diff = now_time - end_time_utc %}
+                    {% set diff = now_time - end_time %}
                     {% set hours = (diff.total_seconds() / 3600) | float %}
                     {% if hours < 0 or hours > 8760 %}
                         --
@@ -495,7 +494,8 @@ TEMPLATE_SENSORS = {
             {% set odo = states('sensor.silence_scooter_odo') | float(0) %}
             {% set discharged = states('sensor.silence_scooter_discharged_energy') | float(0) %}
             {% set regenerated = states('sensor.silence_scooter_regenerated_energy') | float(0) %}
-            {% set battery_capacity = 5.6 %}
+            {% set capacity = states('sensor.scooter_battery_capacity') | float(0) %}
+            {% set battery_capacity = capacity if 3 <= capacity <= 7 else 5.6 %}
             {% set net_consumption = [discharged - regenerated, 0] | max %}
             {% if odo > 0 and net_consumption > 0 %}
                 {{ ((net_consumption / battery_capacity * 100) / odo) | round(2) }}

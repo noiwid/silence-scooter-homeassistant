@@ -507,10 +507,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def restore_energy_costs(call: ServiceCall) -> None:
         """Restore energy cost utility meters by modifying sensors in memory."""
         device_id = call.data.get("device_id")
-        daily_value = call.data.get("daily", 0.12)
-        weekly_value = call.data.get("weekly", 0.12)
-        monthly_value = call.data.get("monthly", 2.26)
-        yearly_value = call.data.get("yearly", 2.26)
+        # Seules les périodes fournies sont recalées
+        costs = {c: call.data[c] for c in ("daily", "weekly", "monthly", "yearly") if c in call.data}
         source_value_param = call.data.get("source_value")
 
         # Prix de l'électricité : d'abord le capteur tarif configuré dans
@@ -593,10 +591,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 source_value,
             )
             return
-        for label, v in (
-            ("daily", daily_value), ("weekly", weekly_value),
-            ("monthly", monthly_value), ("yearly", yearly_value),
-        ):
+        for label, v in costs.items():
             if v < 0 or v > 10_000:
                 _LOGGER.error(
                     "Refusing restore: %s=%.3f EUR is out of plausible range (0-10000)",
@@ -606,10 +601,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Build target entity IDs
         targets = {}
-        for cycle, eur in (
-            ("daily", daily_value), ("weekly", weekly_value),
-            ("monthly", monthly_value), ("yearly", yearly_value),
-        ):
+        for cycle, eur in costs.items():
             kwh = eur * charger_efficiency / electricity_price
             target_id = insert_imei_in_entity_id(f"sensor.scooter_energy_charged_{cycle}", imei, multi)
             targets[target_id] = {"consumption": kwh, "cycle_start": source_value - kwh}
@@ -653,10 +645,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     RESTORE_SCHEMA = vol.Schema({
         vol.Optional("device_id"): cv.string,
-        vol.Optional("daily", default=0.12): vol.Coerce(float),
-        vol.Optional("weekly", default=0.12): vol.Coerce(float),
-        vol.Optional("monthly", default=2.26): vol.Coerce(float),
-        vol.Optional("yearly", default=2.26): vol.Coerce(float),
+        vol.Optional("daily"): vol.Coerce(float),
+        vol.Optional("weekly"): vol.Coerce(float),
+        vol.Optional("monthly"): vol.Coerce(float),
+        vol.Optional("yearly"): vol.Coerce(float),
         vol.Optional("source_value"): vol.Coerce(float),
     })
 
@@ -689,7 +681,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
                     DOMAIN,
-                    context={"source": "reauth"},
+                    context={"source": "reauth", "entry_id": entry.entry_id},
                     data={"entry_id": entry.entry_id}
                 )
             )

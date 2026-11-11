@@ -163,5 +163,3 @@ These special sensors can be modified by the integration and retain their value 
 
 ## See also  
 - [Structure of the `history.json` file](HISTORY.md)  
-- [Integration configuration](CONFIGURATION.md)  
-- [Debugging guide](DEBUGGING.md)

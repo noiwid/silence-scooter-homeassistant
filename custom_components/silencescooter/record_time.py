@@ -29,3 +29,17 @@ def usable_record_time(
     if not_before is not None and record_dt < not_before:
         return None
     return record_dt
+
+
+def odo_start_is_stale(odo_debut: float, new_odo: float, elapsed_s: float | None) -> bool:
+    """Vrai si l'odomètre noté au départ du trajet était une vieille valeur.
+
+    Un relevé qui dépasse le départ noté de plus que ce qu'on peut rouler
+    depuis l'heure de départ (100 km/h soutenus + 2 km de marge) prouve que
+    ces km datent d'avant le trajet (trajets non suivis, serveur en panne).
+    `elapsed_s` est None quand l'heure de départ est illisible : on ne touche
+    alors à rien.
+    """
+    if odo_debut <= 0 or elapsed_s is None or elapsed_s < 0:
+        return False
+    return new_odo - odo_debut > elapsed_s / 3600.0 * 100.0 + 2.0

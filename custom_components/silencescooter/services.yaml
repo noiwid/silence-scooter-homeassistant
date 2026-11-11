@@ -31,7 +31,6 @@ restore_energy_costs:
       name: Coût journalier
       description: Coût énergétique journalier en EUR
       required: false
-      default: 0.12
       example: 0.12
       selector:
         number:
@@ -44,7 +43,6 @@ restore_energy_costs:
       name: Coût hebdomadaire
       description: Coût énergétique hebdomadaire en EUR
       required: false
-      default: 0.12
       example: 0.12
       selector:
         number:
@@ -57,7 +55,6 @@ restore_energy_costs:
       name: Coût mensuel
       description: Coût énergétique mensuel en EUR
       required: false
-      default: 2.26
       example: 2.26
       selector:
         number:
@@ -70,7 +67,6 @@ restore_energy_costs:
       name: Coût annuel
       description: Coût énergétique annuel en EUR
       required: false
-      default: 2.26
       example: 2.26
       selector:
         number:

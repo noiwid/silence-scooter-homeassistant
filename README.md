@@ -36,7 +36,7 @@ All models use the same Astra telemetry module and are fully compatible with thi
 
 ### 📊 Trip Tracking
 - Automatic trip start/stop detection
-- Pause detection with configurable tolerance (default: 5 minutes)
+- Stop confirmation delay against false stops (default: 2 minutes)
 - Real-time metrics: distance, duration, average/max speed
 - Battery consumption tracking per trip
 - Outdoor temperature logging
@@ -147,7 +147,7 @@ mqtt:
 | **Outdoor Temperature Source** | Scooter sensor | Choose between scooter's built-in ambient temperature sensor or an external weather sensor for trip history. |
 | **External Temperature Sensor** | - | (Required if external source selected) Select a temperature sensor entity from your Home Assistant installation. |
 | **Confirmation Delay** | 120 seconds | Anti-bounce delay before confirming trip stop. Prevents false stops from brief signal loss or sensor oscillations. |
-| **Pause Max Duration** | 5 minutes | Maximum pause duration before ending trip. Pauses shorter than this (e.g., quick errands) keep the trip active. |
+| **Pause Max Duration** | 5 minutes | Safety net only: closes a trip left open with the scooter stopped when the stop timers were lost (Home Assistant restarted during the stop). A stop longer than the Confirmation Delay ends the trip. |
 | **Watchdog Delay** | 5 minutes | Offline detection timeout. Automatically ends trip if scooter doesn't communicate for this duration (e.g., parked in underground garage without signal). |
 | **Connectivity Loss Tolerance** | 15 minutes | How long a trip stays open when the scooter goes silent (tunnel, dead zone, telemetry module re-registering) without having reported a stop. Must exceed the pause max duration; the end time is always the last frame received, so the recorded duration does not depend on it. The watchdog waits at least this long. |
 | **Use Tracked Distance** | `false` | When enabled, uses internal tracked distance instead of ODO delta. Useful if ODO sensor has issues. |
@@ -173,8 +173,6 @@ Import the example Lovelace dashboard for a ready-to-use interface:
 **Note:** The `scooter.png` file is included in this repository (`images/` folder) for display in this README and as a reference image for your dashboard.
 
 For detailed installation instructions, see [INSTALLATION.md](INSTALLATION.md).
-
-See [CONFIGURATION.md](docs/CONFIGURATION.md) for detailed configuration options.
 
 ## 🔄 Multi-Scooter Support (v1.1.0+)
 
@@ -344,23 +342,23 @@ The integration uses a sophisticated multi-layer detection system with built-in 
 - Triggered when scooter status changes to "ready" (3) or "moving" (4)
 - Records start time, odometer, and battery level
 
-#### 2. **Pause Detection** ⏸️
+#### 2. **Stop Confirmation** ⏸️
 - **Anti-bounce protection** (Confirmation Delay: 2 min):
   - Filters sensor oscillations and brief signal losses
   - Prevents false stops at traffic lights
-  - Only confirmed stops trigger pause mode
+  - If the scooter restarts within the delay, the same trip continues
+  - If it is still off after the delay, the trip ends: a stop longer than the delay (e.g., a 3-minute errand) splits the ride into two trips
+  - Stopped time is not deducted from the trip duration
 
-- **Pause tolerance** (Max Duration: 5 min):
-  - Starts timer when stop is confirmed
-  - Quick errands (< 5 min) keep trip active
-  - Pause duration is tracked and logged
-  - Trip resumes automatically if you restart
+- **Signal loss** (Connectivity Loss Tolerance: 15 min):
+  - If no telemetry at all arrived during the delay, the stop is treated as a signal loss, not as a stop
+  - The trip stays open until telemetry comes back or the tolerance expires
 
 #### 3. **Trip End** 🛑
 
 **Automatic End (3 scenarios):**
 
-a) **Normal stop**: Timer expires after 5 minutes of confirmed pause
+a) **Normal stop**: Scooter still off after the confirmation delay (2 minutes)
    - ✅ Use case: Arrived at destination, scooter turned off
 
 b) **Manual stop**: Via `switch.stop_trip_now` button
@@ -380,8 +378,8 @@ Without it, if you park your scooter in a location without network coverage (bas
 
 The system handles temporary connectivity issues:
 - **Short disconnections** (< 2 min): Ignored (anti-bounce)
-- **Medium disconnections** (2-5 min): Enters pause mode, trip continues if reconnects
-- **Long disconnections** (> 5 min): Watchdog triggers trip end
+- **Medium disconnections** (up to the Connectivity Loss Tolerance, 15 min): Trip stays open and continues if the scooter reconnects
+- **Long disconnections**: Trip ends, dated at the last frame received
 
 ### Data Flow
 
@@ -479,7 +477,7 @@ automation:
 ### Trip not starting
 - Check `sensor.silence_scooter_status` value
 - Verify MQTT broker connection
-- Enable debug logging (see [DEBUGGING.md](docs/DEBUGGING.md))
+- Enable debug logging for `custom_components.silencescooter`
 
 ### Timer not created
 - Ensure Home Assistant 2024.11.0+
@@ -489,11 +487,8 @@ automation:
 ## 📚 Documentation
 
 - [Installation Guide](INSTALLATION.md) - Step-by-step setup instructions
-- [Configuration Options](docs/CONFIGURATION.md) - Detailed configuration parameters
 - [Entity Reference](docs/ENTITIES.md) - **Complete list of all 39+ entities**
 - [Trip History Structure](docs/HISTORY.md) - **Understanding the history.json file**
-- [Debugging Guide](docs/DEBUGGING.md) - Troubleshooting and logging
-- [FAQ](docs/FAQ.md) - Frequently asked questions
 
 ## 🙏 Credits
 
