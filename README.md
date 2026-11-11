@@ -24,7 +24,7 @@ All models use the same Astra telemetry module and are fully compatible with thi
 
 **Features:**
 
-- **Automatic trip detection** with intelligent pause management
+- **Automatic trip detection** with stop confirmation and signal-loss tolerance
 - **Detailed trip metrics** (distance, duration, speed, battery consumption)
 - **Energy cost tracking** with utility meters (daily/weekly/monthly/yearly)
 - **Trip history** with persistent storage
